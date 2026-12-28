@@ -30,7 +30,10 @@ class HermesCommandLinkTests(unittest.TestCase):
         return path
 
     def run_setup(
-        self, executable: Path | None, use_venv: bool = False
+        self,
+        executable: Path | None,
+        use_venv: bool = False,
+        relative_path: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         source = SCRIPT.read_text(encoding="utf-8")
         function = re.search(r"^setup_path\(\) \{.*?^\}", source, re.M | re.S)
@@ -38,13 +41,22 @@ class HermesCommandLinkTests(unittest.TestCase):
         # Exercise the installer's command -v lookup without a host Hermes.
         tools = self.base / "tools"
         tools.mkdir()
-        for name in ("bash", "ln", "mkdir"):
+        for name in ("bash", "basename", "dirname", "ln", "mkdir"):
             binary = shutil.which(name)
             self.assertIsNotNone(binary, f"Missing test utility: {name}")
             (tools / name).symlink_to(os.path.abspath(binary))
         search_path = str(tools)
+        cwd = None
         if executable is not None:
-            search_path = os.pathsep.join((str(executable.parent), search_path))
+            if relative_path:
+                # `command -v` must return a relative path to exercise the
+                # installer path-normalization branch.
+                cwd = self.install
+                cwd.mkdir(parents=True, exist_ok=True)
+                relative_parent = os.path.relpath(executable.parent, cwd)
+                search_path = os.pathsep.join((relative_parent, str(tools)))
+            else:
+                search_path = os.pathsep.join((str(executable.parent), search_path))
         driver = "\n".join(
             [
                 "log_info() { printf '%s\\n' \"$*\"; }",
@@ -64,6 +76,7 @@ class HermesCommandLinkTests(unittest.TestCase):
             ["bash", "-e"],
             input=driver,
             env={"HOME": str(self.base), "PATH": search_path},
+            cwd=cwd,
             capture_output=True,
             text=True,
             timeout=10,
@@ -112,6 +125,14 @@ class HermesCommandLinkTests(unittest.TestCase):
         result = self.run_setup(None, use_venv=True)
         self.assert_success(result)
         self.assertEqual(self.target.readlink(), source)
+
+    def test_relative_path_command_is_linked_to_absolute_target(self) -> None:
+        source = self.executable(self.base / "tool bin" / "hermes")
+        result = self.run_setup(source, relative_path=True)
+        self.assert_success(result)
+        link = self.target.readlink()
+        self.assertTrue(link.is_absolute())
+        self.assertEqual(link, source.resolve())
 
     def test_missing_no_venv_command_does_not_create_a_link(self) -> None:
         result = self.run_setup(None)

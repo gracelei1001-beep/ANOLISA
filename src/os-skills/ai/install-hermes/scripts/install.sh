@@ -1598,6 +1598,25 @@ setup_path() {
         fi
     fi
 
+    # `command -v` may return a relative path when PATH contains a relative
+    # entry. A relative symlink target is resolved from the link's directory,
+    # so preserving that spelling can create a broken link after installation.
+    # Normalize the target while we are still in the caller's working directory
+    # before linking it into the user's command directory.
+    case "$HERMES_BIN" in
+        /*) ;;
+        *)
+            local hermes_bin_dir hermes_bin_name
+            hermes_bin_dir="$(dirname -- "$HERMES_BIN")"
+            hermes_bin_name="$(basename -- "$HERMES_BIN")"
+            if ! hermes_bin_dir="$(cd -P -- "$hermes_bin_dir" 2>/dev/null && pwd -P)"; then
+                log_warn "Could not resolve hermes path $HERMES_BIN; hermes was not linked."
+                return 0
+            fi
+            HERMES_BIN="$hermes_bin_dir/$hermes_bin_name"
+            ;;
+    esac
+
     # Verify the entry point script was actually generated
     if [ ! -f "$HERMES_BIN" ] || [ ! -x "$HERMES_BIN" ]; then
         log_warn "hermes entry point not found at $HERMES_BIN"
